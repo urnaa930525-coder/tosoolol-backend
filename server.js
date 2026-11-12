@@ -120,6 +120,14 @@ const app = express();
 // X-Forwarded-For header — otherwise express-rate-limit logs a warning
 // (and can't tell users apart) on every single request.
 app.set('trust proxy', 1);
+
+// Always serve the site over HTTPS (Render terminates TLS at its proxy and
+// sets X-Forwarded-Proto). Skips localhost so local testing still works.
+app.use((req, res, next) => {
+  const host = (req.headers.host || '').split(':')[0];
+  if (req.secure || host === 'localhost' || host === '127.0.0.1') return next();
+  return res.redirect(301, 'https://' + req.headers.host + req.originalUrl);
+});
 const PORT = process.env.PORT || 3000;
 
 // ---------- Database ----------
