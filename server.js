@@ -203,6 +203,32 @@ async function initDb() {
     ALTER TABLE videos ADD COLUMN IF NOT EXISTS video_provider TEXT DEFAULT 'cloudinary';
     ALTER TABLE videos ADD COLUMN IF NOT EXISTS duration INTEGER;
   `);
+  // ---------- Agent / referral tables ----------
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS agents (
+      code TEXT PRIMARY KEY,
+      phone TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      bank TEXT DEFAULT '',
+      account TEXT DEFAULT '',
+      holder TEXT DEFAULT '',
+      active BOOLEAN NOT NULL DEFAULT true,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS commissions (
+      id BIGSERIAL PRIMARY KEY,
+      agent_code TEXT NOT NULL,
+      referred_phone TEXT UNIQUE NOT NULL,
+      source TEXT,
+      source_ref TEXT,
+      payment_amount NUMERIC,
+      amount NUMERIC NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      paid_at TIMESTAMPTZ
+    );
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by TEXT;
+  `);
   console.log('DB ready.');
 }
 
@@ -323,6 +349,12 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 
+// Nice URL for the agent page: nextkino.live/agent
+app.get('/agent', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(path.join(__dirname, 'public', 'agent.html'));
+});
+
 // ---------- Storage config ----------
 const storage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOAD_DIR),
@@ -378,6 +410,35 @@ async function activateSubscription(userId, days) {
      ON CONFLICT (user_id) DO UPDATE SET expires_at = $2, last_paid_at = $3`,
     [userId, current.toISOString(), now.toISOString()]
   );
+}
+
+// ---------- Agent referral commissions ----------
+// One-time reward an agent earns when someone who signed up through their
+// link makes their FIRST confirmed payment. Override with COMMISSION_AMOUNT.
+const COMMISSION_AMOUNT = Number(process.env.COMMISSION_AMOUNT) || 5000;
+
+function normalizeRefCode(code) {
+  return String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
+}
+
+// Called after any confirmed payment (QPay or approved bank transfer).
+// commissions.referred_phone is UNIQUE, so each referred user can only ever
+// generate one commission — that's what makes it "first payment only".
+async function awardCommission(userId, source, sourceRef, paymentAmount) {
+  try {
+    const { rows } = await pool.query('SELECT referred_by FROM users WHERE phone = $1', [userId]);
+    const code = rows[0] && rows[0].referred_by;
+    if (!code) return;
+    const agent = await pool.query('SELECT code, phone, active FROM agents WHERE code = $1', [code]);
+    if (!agent.rows[0] || !agent.rows[0].active || agent.rows[0].phone === userId) return;
+    await pool.query(
+      `INSERT INTO commissions (agent_code, referred_phone, source, source_ref, payment_amount, amount)
+       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (referred_phone) DO NOTHING`,
+      [code, userId, source, sourceRef, paymentAmount || null, COMMISSION_AMOUNT]
+    );
+  } catch (e) {
+    console.error('awardCommission failed:', e.message);
+  }
 }
 
 // ---------- QPay integration ----------
@@ -454,19 +515,54 @@ app.post('/api/qpay/create-invoice', async (req, res) => {
   }
 });
 
-app.post('/api/qpay/callback', async (req, res) => {
+// Ask QPay itself whether an invoice was really paid. The callback URL is
+// public, so without this anyone could call it and get a free subscription
+// (and, now, a fake agent commission).
+async function isInvoicePaidOnQpay(invoiceId, expectedAmount) {
+  const token = await getQpayToken();
+  const r = await fetch('https://merchant.qpay.mn/v2/payment/check', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ object_type: 'INVOICE', object_id: invoiceId, offset: { page_number: 1, page_limit: 100 } })
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    console.error('QPay payment/check error:', r.status, JSON.stringify(data));
+    return false;
+  }
+  const paidRow = (data.rows || []).some(p => String(p.payment_status).toUpperCase() === 'PAID');
+  if (!paidRow) return false;
+  if (data.paid_amount !== undefined && expectedAmount && Number(data.paid_amount) < Number(expectedAmount)) {
+    console.error('QPay paid amount too low for invoice', invoiceId, data.paid_amount, '<', expectedAmount);
+    return false;
+  }
+  return true;
+}
+
+app.all('/api/qpay/callback', async (req, res) => {
   const invoiceNo = req.query.invoice_no;
-  if (invoiceNo) {
-    const { rows } = await pool.query('SELECT * FROM payments WHERE invoice_no = $1', [invoiceNo]);
-    if (rows[0]) {
-      await pool.query(
-        `UPDATE payments SET status = 'PAID', paid_at = now() WHERE invoice_no = $1`,
-        [invoiceNo]
-      );
-      if (invoiceNo.startsWith('SUB-') && rows[0].user_id) {
-        await activateSubscription(rows[0].user_id, rows[0].days);
+  try {
+    if (invoiceNo) {
+      const { rows } = await pool.query('SELECT * FROM payments WHERE invoice_no = $1', [invoiceNo]);
+      const payment = rows[0];
+      if (payment && payment.status !== 'PAID' && payment.invoice_id) {
+        const paid = await isInvoicePaidOnQpay(payment.invoice_id, payment.amount);
+        if (paid) {
+          // Conditional update so a repeated callback can't extend the
+          // subscription (or award a commission) twice.
+          const upd = await pool.query(
+            `UPDATE payments SET status = 'PAID', paid_at = now() WHERE invoice_no = $1 AND status <> 'PAID' RETURNING invoice_no`,
+            [invoiceNo]
+          );
+          if (upd.rowCount && invoiceNo.startsWith('SUB-') && payment.user_id) {
+            await activateSubscription(payment.user_id, payment.days);
+            await awardCommission(payment.user_id, 'qpay', invoiceNo, payment.amount);
+          }
+        }
       }
     }
+  } catch (e) {
+    console.error('QPay callback failed:', e.message);
   }
   res.status(200).json({ ok: true });
 });
@@ -554,8 +650,10 @@ app.post('/api/admin/manual-requests/:id/approve', requireAdmin, async (req, res
   const record = rows[0];
   if (!record) return res.status(404).json({ error: 'Хүсэлт олдсонгүй.' });
   if (record.status === 'approved') return res.status(400).json({ error: 'Аль хэдийн баталгаажсан.' });
-  await pool.query(`UPDATE manual_requests SET status = 'approved', approved_at = now() WHERE id = $1`, [req.params.id]);
+  const upd = await pool.query(`UPDATE manual_requests SET status = 'approved', approved_at = now() WHERE id = $1 AND status <> 'approved'`, [req.params.id]);
+  if (!upd.rowCount) return res.status(400).json({ error: 'Аль хэдийн баталгаажсан.' });
   await activateSubscription(record.user_id, record.days);
+  await awardCommission(record.user_id, 'bank', String(record.id), record.amount);
   res.json({ ok: true });
 });
 
@@ -579,9 +677,19 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
   const existing = await pool.query('SELECT phone FROM users WHERE phone = $1', [phone]);
   if (existing.rows[0]) return res.status(409).json({ error: 'Энэ дугаар аль хэдийн бүртгэлтэй байна. Нэвтэрнэ үү.' });
 
+  // Optional referral code from an agent's link (?ref=CODE) or typed in.
+  // An unknown code is silently ignored so it never blocks a signup; an
+  // agent can't refer their own phone number.
+  let referredBy = null;
+  const refCode = normalizeRefCode(req.body.refCode);
+  if (refCode) {
+    const a = await pool.query('SELECT code, phone FROM agents WHERE code = $1 AND active = true', [refCode]);
+    if (a.rows[0] && a.rows[0].phone !== phone) referredBy = a.rows[0].code;
+  }
+
   const { rows } = await pool.query(
-    'INSERT INTO users (phone, name) VALUES ($1, $2) RETURNING phone, name, created_at',
-    [phone, name.trim()]
+    'INSERT INTO users (phone, name, referred_by) VALUES ($1, $2, $3) RETURNING phone, name, created_at',
+    [phone, name.trim(), referredBy]
   );
   res.status(201).json({ phone: rows[0].phone, name: rows[0].name, createdAt: rows[0].created_at, isAdmin: isAdminPhone(phone) });
 });
@@ -596,6 +704,158 @@ app.post('/api/auth/login', authLimiter, async (req, res) => {
 });
 
 app.get('/api/health', (req, res) => res.json({ ok: true }));
+
+// ---------- Agents (referral program) ----------
+// Anyone can sign up as an agent, gets a personal code + link, and earns
+// COMMISSION_AMOUNT for every referred user's first confirmed payment.
+const AGENT_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I confusion
+function randomAgentCode(len = 6) {
+  let s = '';
+  const bytes = crypto.randomBytes(len);
+  for (let i = 0; i < len; i++) s += AGENT_CODE_CHARS[bytes[i] % AGENT_CODE_CHARS.length];
+  return s;
+}
+function maskPhone(p) {
+  p = String(p || '');
+  return p.length > 4 ? p.slice(0, 2) + '****' + p.slice(-2) : p;
+}
+function maskAccount(a) {
+  a = String(a || '');
+  return a.length > 4 ? '****' + a.slice(-4) : a;
+}
+
+async function agentStats(code) {
+  const signups = await pool.query('SELECT COUNT(*)::int AS n FROM users WHERE referred_by = $1', [code]);
+  const sums = await pool.query(
+    `SELECT
+       COUNT(*)::int AS paid_users,
+       COALESCE(SUM(amount) FILTER (WHERE status = 'pending'), 0)::numeric AS pending,
+       COALESCE(SUM(amount) FILTER (WHERE status = 'paid'), 0)::numeric AS paid_out
+     FROM commissions WHERE agent_code = $1 AND status <> 'cancelled'`,
+    [code]
+  );
+  const s = sums.rows[0];
+  return {
+    signups: signups.rows[0].n,
+    paidUsers: s.paid_users,
+    pending: Number(s.pending),
+    paidOut: Number(s.paid_out),
+    total: Number(s.pending) + Number(s.paid_out)
+  };
+}
+
+function agentPublicJson(a) {
+  return {
+    code: a.code, name: a.name, phone: a.phone,
+    bank: a.bank, account: maskAccount(a.account), holder: a.holder,
+    createdAt: a.created_at
+  };
+}
+
+app.get('/api/agents/config', (req, res) => {
+  res.json({ commission: COMMISSION_AMOUNT });
+});
+
+// Used by the signup form to show "Урьсан: <name>" for a ?ref= link.
+app.get('/api/ref/:code', async (req, res) => {
+  const code = normalizeRefCode(req.params.code);
+  const { rows } = await pool.query('SELECT name FROM agents WHERE code = $1 AND active = true', [code]);
+  if (!rows[0]) return res.json({ valid: false });
+  res.json({ valid: true, code, name: rows[0].name.split(' ')[0] });
+});
+
+app.post('/api/agents/register', authLimiter, async (req, res) => {
+  const phone = normalizePhone(req.body.phone);
+  const name = String(req.body.name || '').trim();
+  const bank = String(req.body.bank || '').trim().slice(0, 60);
+  const account = String(req.body.account || '').replace(/[^\d]/g, '').slice(0, 30);
+  const holder = String(req.body.holder || '').trim().slice(0, 80);
+  if (phone.length < 8) return res.status(400).json({ error: 'Утасны дугаар буруу байна.' });
+  if (!name) return res.status(400).json({ error: 'Нэрээ оруулна уу.' });
+  if (!bank || account.length < 6 || !holder) return res.status(400).json({ error: 'Шагнал авах банкны мэдээллээ бүрэн оруулна уу.' });
+
+  const existing = await pool.query('SELECT code FROM agents WHERE phone = $1', [phone]);
+  if (existing.rows[0]) return res.status(409).json({ error: 'Энэ дугаар агентаар бүртгэлтэй байна. "Нэвтрэх" дээр дарна уу.' });
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = randomAgentCode();
+    try {
+      const { rows } = await pool.query(
+        `INSERT INTO agents (code, phone, name, bank, account, holder) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        [code, phone, name.slice(0, 80), bank, account, holder]
+      );
+      return res.status(201).json({ agent: agentPublicJson(rows[0]), stats: await agentStats(code), commission: COMMISSION_AMOUNT, recent: [] });
+    } catch (e) {
+      if (e.code === '23505' && /agents_pkey/.test(e.constraint || '')) continue; // code collision, retry
+      if (e.code === '23505') return res.status(409).json({ error: 'Энэ дугаар агентаар бүртгэлтэй байна.' });
+      console.error('agent register failed:', e.message);
+      return res.status(500).json({ error: 'Алдаа гарлаа.' });
+    }
+  }
+  res.status(500).json({ error: 'Код үүсгэж чадсангүй, дахин оролдоно уу.' });
+});
+
+app.post('/api/agents/login', authLimiter, async (req, res) => {
+  const phone = normalizePhone(req.body.phone);
+  const { rows } = await pool.query('SELECT * FROM agents WHERE phone = $1', [phone]);
+  if (!rows[0]) return res.status(404).json({ error: 'Энэ дугаар агентаар бүртгэлгүй байна. Эхлээд бүртгүүлнэ үү.' });
+  const agent = rows[0];
+  const recent = await pool.query(
+    `SELECT u.phone, u.created_at, c.amount, c.status, c.created_at AS paid_at
+       FROM users u LEFT JOIN commissions c ON c.referred_phone = u.phone
+      WHERE u.referred_by = $1 ORDER BY u.created_at DESC LIMIT 50`,
+    [agent.code]
+  );
+  res.json({
+    agent: agentPublicJson(agent),
+    stats: await agentStats(agent.code),
+    commission: COMMISSION_AMOUNT,
+    recent: recent.rows.map(r => ({
+      phone: maskPhone(r.phone),
+      joinedAt: r.created_at,
+      reward: r.amount !== null ? Number(r.amount) : null,
+      rewardStatus: r.status || null,
+      paidAt: r.paid_at
+    }))
+  });
+});
+
+// ----- Admin: agents & payouts -----
+app.get('/api/admin/agents', requireAdmin, async (req, res) => {
+  const { rows } = await pool.query(`
+    SELECT a.*,
+      (SELECT COUNT(*) FROM users u WHERE u.referred_by = a.code)::int AS signups,
+      (SELECT COUNT(*) FROM commissions c WHERE c.agent_code = a.code AND c.status <> 'cancelled')::int AS paid_users,
+      (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.agent_code = a.code AND c.status = 'pending')::numeric AS pending,
+      (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.agent_code = a.code AND c.status = 'paid')::numeric AS paid_out
+    FROM agents a ORDER BY pending DESC, a.created_at ASC`);
+  res.json(rows.map(a => ({
+    code: a.code, name: a.name, phone: a.phone,
+    bank: a.bank, account: a.account, holder: a.holder, active: a.active,
+    createdAt: a.created_at,
+    signups: a.signups, paidUsers: a.paid_users,
+    pending: Number(a.pending), paidOut: Number(a.paid_out)
+  })));
+});
+
+// Mark every pending commission of one agent as paid (after you transfer the money).
+app.post('/api/admin/agents/:code/payout', requireAdmin, async (req, res) => {
+  const { rows } = await pool.query(
+    `UPDATE commissions SET status = 'paid', paid_at = now()
+      WHERE agent_code = $1 AND status = 'pending' RETURNING amount`,
+    [normalizeRefCode(req.params.code)]
+  );
+  res.json({ ok: true, count: rows.length, amount: rows.reduce((s, r) => s + Number(r.amount), 0) });
+});
+
+app.post('/api/admin/agents/:code/toggle', requireAdmin, async (req, res) => {
+  const { rows } = await pool.query(
+    'UPDATE agents SET active = NOT active WHERE code = $1 RETURNING active',
+    [normalizeRefCode(req.params.code)]
+  );
+  if (!rows[0]) return res.status(404).json({ error: 'Агент олдсонгүй.' });
+  res.json({ ok: true, active: rows[0].active });
+});
 
 // ---------- One-time recovery: rebuild the videos table from Bunny ----------
 // Use after the database was lost. Reads every finished video in the Bunny

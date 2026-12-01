@@ -814,6 +814,11 @@
         <label>Утасны дугаар</label>
         <input type="tel" id="entryPhoneInput" placeholder="9911XXXX" inputmode="numeric">
       </div>
+      <div class="entry-field" id="entryRefField" style="display:none;">
+        <label>Урилгын код <span style="opacity:.6">(заавал биш)</span></label>
+        <input type="text" id="entryRefInput" placeholder="Жишээ: K7M2QX" autocapitalize="characters" maxlength="20">
+        <div id="entryRefInfo" style="font-size:0.78rem; color:#9be3b0; margin-top:6px;"></div>
+      </div>
       <div class="entry-error" id="entryError"></div>
       <button type="submit" class="entry-submit" id="entrySubmitBtn">Нэвтрэх</button>
       <button type="button" class="entry-back" id="entryBackBtn">← Буцах</button>
@@ -903,6 +908,10 @@
             <button class="profile-item">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 2-3 4"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
               <span><strong>Тусламж &amp; эрх нээлгэх</strong>Тусламж болон эрх нээлгэх тухай.</span>
+            </button>
+            <button class="profile-item" onclick="location.href='/agent'">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg>
+              <span><strong>Агент болж орлого олох</strong>Найзаа урьж шагнал аваарай.</span>
             </button>
             <button class="profile-item" id="logoutBtn">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
@@ -1674,11 +1683,46 @@
     entryChoice.style.display = 'flex';
     entryForm.style.display = 'none';
   }
+  // ---------- Agent referral (?ref=CODE) ----------
+  const entryRefField = document.getElementById('entryRefField');
+  const entryRefInput = document.getElementById('entryRefInput');
+  const entryRefInfo = document.getElementById('entryRefInfo');
+  (function captureRef(){
+    try {
+      const ref = new URLSearchParams(location.search).get('ref');
+      if (ref) {
+        localStorage.setItem('nk_ref', ref.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20));
+        history.replaceState(null, '', location.pathname + location.hash);
+      }
+    } catch(e){}
+  })();
+  function storedRef(){ try { return localStorage.getItem('nk_ref') || ''; } catch(e){ return ''; } }
+  async function showRefInfo(code){
+    entryRefInfo.textContent = '';
+    if (!code) return;
+    try {
+      const r = await fetch('/api/ref/' + encodeURIComponent(code));
+      const d = await r.json();
+      entryRefInfo.style.color = d.valid ? '#9be3b0' : '#FF8A8A';
+      entryRefInfo.textContent = d.valid ? ('✓ Урьсан: ' + d.name) : 'Ийм код олдсонгүй';
+    } catch(e){}
+  }
+  let refTimer = null;
+  entryRefInput.addEventListener('input', () => {
+    clearTimeout(refTimer);
+    refTimer = setTimeout(() => showRefInfo(entryRefInput.value.trim().toUpperCase()), 400);
+  });
+
   function openEntryForm(mode){
     entryMode = mode;
     entryChoice.style.display = 'none';
     entryForm.style.display = 'flex';
     entryNameField.style.display = mode === 'signup' ? 'block' : 'none';
+    entryRefField.style.display = mode === 'signup' ? 'block' : 'none';
+    if (mode === 'signup' && !entryRefInput.value && storedRef()) {
+      entryRefInput.value = storedRef();
+      showRefInfo(entryRefInput.value);
+    }
     entrySubmitBtn.textContent = mode === 'signup' ? 'Бүртгүүлэх' : 'Нэвтрэх';
     entryError.textContent = '';
   }
@@ -1700,10 +1744,11 @@
       const url = entryMode === 'signup' ? '/api/auth/register' : '/api/auth/login';
       const res = await fetch(url, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone, name })
+        body: JSON.stringify({ phone, name, refCode: entryMode === 'signup' ? entryRefInput.value.trim() : undefined })
       });
       const data = await res.json();
       if (!res.ok) { entryError.textContent = data.error || 'Алдаа гарлаа.'; entrySubmitBtn.disabled = false; return; }
+      if (entryMode === 'signup') { try { localStorage.removeItem('nk_ref'); } catch(e){} }
       localStorage.setItem('tosoolol_phone', data.phone);
       localStorage.setItem('tosoolol_name', data.name);
       localStorage.setItem('tosoolol_admin', data.isAdmin ? '1' : '0');
@@ -1718,7 +1763,7 @@
   });
 
   const storedUser = getStoredUser();
-  if (storedUser) hideEntryOverlay(); else showEntryOverlay();
+  if (storedUser) hideEntryOverlay(); else { showEntryOverlay(); if (storedRef()) openEntryForm('signup'); }
 
   document.getElementById('logoutBtn').addEventListener('click', () => {
     localStorage.removeItem('tosoolol_phone');

@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NextKino — Агент</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root { --bg:#0A0E27; --card:#141938; --card2:#1B2050; --violet:#6C5DD3; --rose:#8B7FE0; --cream:#F2F0FA; --dim:#9C9AC0; --line:rgba(242,240,250,0.10); --ok:#7ee2a8; --err:#FF8A8A; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:'Inter',sans-serif; color:var(--cream); min-height:100vh;
+    background: radial-gradient(ellipse at 30% 0%, #2A1830 0%, var(--bg) 60%), var(--bg); }
+  .wrap { max-width: 560px; margin: 0 auto; padding: 22px 18px 60px; }
+  .top { display:flex; justify-content:space-between; align-items:center; margin-bottom: 26px; }
+  .logo { font-family:'Fraunces',serif; font-weight:700; font-size:1.4rem; color:var(--cream); text-decoration:none; }
+  .logo span { color: var(--rose); }
+  .back { color: var(--dim); text-decoration:none; font-size:.85rem; }
+  h1 { font-family:'Fraunces',serif; font-size:1.9rem; line-height:1.2; margin:0 0 10px; }
+  h1 em { font-style:normal; background:linear-gradient(135deg,var(--violet),var(--rose)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .lead { color:var(--dim); line-height:1.6; margin:0 0 22px; font-size:.95rem; }
+  .steps { display:grid; gap:10px; margin-bottom:26px; }
+  .step { display:flex; gap:12px; align-items:flex-start; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px 14px; font-size:.9rem; line-height:1.5; }
+  .step > b { flex:0 0 26px; height:26px; border-radius:50%; background:linear-gradient(135deg,var(--violet),var(--rose)); display:grid; place-items:center; font-size:.8rem; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:20px; }
+  .tabs { display:flex; background:var(--card2); border-radius:999px; padding:4px; margin-bottom:18px; }
+  .tabs button { flex:1; border:0; background:none; color:var(--dim); padding:10px; border-radius:999px; font-weight:700; font-size:.9rem; cursor:pointer; }
+  .tabs button.active { background:linear-gradient(135deg,var(--violet),var(--rose)); color:#fff; }
+  label { display:block; font-size:.8rem; color:var(--dim); margin:12px 0 6px; }
+  input, select { width:100%; padding:12px 14px; background:var(--card2); border:1px solid var(--line); border-radius:10px; color:var(--cream); font-size:.95rem; outline:none; font-family:inherit; }
+  input:focus, select:focus { border-color: var(--rose); }
+  .hint { font-size:.75rem; color:var(--dim); margin-top:4px; }
+  .btn { width:100%; margin-top:18px; border:0; padding:13px; border-radius:999px; font-weight:700; font-size:.95rem; color:#fff; cursor:pointer;
+    background:linear-gradient(135deg,var(--violet),var(--rose)); }
+  .btn:disabled { opacity:.6; }
+  .btn.ghost { background:var(--card2); }
+  .err { color:var(--err); font-size:.85rem; min-height:1em; margin-top:10px; }
+  .sect { font-size:.75rem; letter-spacing:.08em; text-transform:uppercase; color:var(--dim); margin:18px 0 4px; }
+  /* dashboard */
+  .hello { font-size:.9rem; color:var(--dim); margin-bottom:6px; }
+  .codebox { background:linear-gradient(135deg,rgba(108,93,211,.25),rgba(139,127,224,.12)); border:1px solid rgba(139,127,224,.35); border-radius:16px; padding:16px; margin-bottom:14px; }
+  .code { font-family:'Fraunces',serif; font-size:2rem; letter-spacing:.12em; font-weight:700; }
+  .link { font-size:.85rem; word-break:break-all; color:var(--cream); background:rgba(0,0,0,.25); padding:10px 12px; border-radius:10px; margin-top:10px; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  .row .btn { margin-top:0; padding:11px; font-size:.85rem; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin:14px 0; }
+  .stat { background:var(--card2); border-radius:14px; padding:14px; }
+  .stat .v { font-size:1.5rem; font-weight:800; }
+  .stat .l { font-size:.75rem; color:var(--dim); margin-top:2px; }
+  .stat.hl { background:linear-gradient(135deg,rgba(126,226,168,.18),rgba(126,226,168,.05)); }
+  .stat.hl .v { color:var(--ok); }
+  table { width:100%; border-collapse:collapse; font-size:.85rem; margin-top:6px; }
+  td { padding:9px 4px; border-bottom:1px solid var(--line); }
+  td:last-child { text-align:right; }
+  .pill { font-size:.72rem; padding:3px 8px; border-radius:999px; background:var(--card2); color:var(--dim); white-space:nowrap; }
+  .pill.pending { background:rgba(227,162,75,.18); color:#f0c27a; }
+  .pill.paid { background:rgba(126,226,168,.16); color:var(--ok); }
+  .empty { color:var(--dim); font-size:.85rem; padding:14px 0; }
+  .toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#fff; color:#111; padding:10px 16px; border-radius:999px; font-size:.85rem; font-weight:600; opacity:0; transition:opacity .2s; pointer-events:none; }
+  .toast.show { opacity:1; }
+  .foot { text-align:center; color:var(--dim); font-size:.75rem; margin-top:26px; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <a class="logo" href="/">Next<span>Kino</span></a>
+    <a class="back" href="/">← Сайт руу</a>
+  </div>
+
+  <!-- ===== Intro + forms ===== -->
+  <div id="authView">
+    <h1>Агент болж <em>орлого олоорой</em></h1>
+    <p class="lead">Өөрийн линкээр найз нөхдөө NextKino-д урь. Таны линкээр бүртгүүлсэн хүн анх удаа гишүүнчлэл төлөх бүрт та <b id="rewardTxt">5,000₮</b> авна. Агентын тоо хязгааргүй.</p>
+    <div class="steps">
+      <div class="step"><b>1</b><div>Доор бүртгүүлж өөрийн <b>код, линкээ</b> аваарай.</div></div>
+      <div class="step"><b>2</b><div>Линкээ Facebook, Instagram, найз нөхөддөө тараарай.</div></div>
+      <div class="step"><b>3</b><div>Хүн бүртгүүлээд төлбөрөө төлмөгц таны шагнал <b>автоматаар</b> бүртгэгдэнэ. Сар бүр таны дансанд шилжүүлнэ.</div></div>
+    </div>
+
+    <div class="card">
+      <div class="tabs">
+        <button id="tabReg" class="active">Агентаар бүртгүүлэх</button>
+        <button id="tabLogin">Нэвтрэх</button>
+      </div>
+
+      <form id="regForm">
+        <label>Нэр</label>
+        <input id="rName" placeholder="Овог нэр" required>
+        <label>Утасны дугаар</label>
+        <input id="rPhone" type="tel" inputmode="numeric" placeholder="9911XXXX" required>
+        <div class="sect">Шагнал хүлээн авах данс</div>
+        <label>Банк</label>
+        <select id="rBank" required>
+          <option value="">— Сонгох —</option>
+          <option>Хаан банк</option><option>Голомт банк</option><option>Худалдаа хөгжлийн банк</option>
+          <option>Хас банк</option><option>Төрийн банк</option><option>Капитрон банк</option>
+          <option>Богд банк</option><option>Ариг банк</option><option>Үндэсний хөрөнгө оруулалтын банк</option>
+          <option>М банк</option><option>Бусад</option>
+        </select>
+        <label>Дансны дугаар</label>
+        <input id="rAccount" inputmode="numeric" placeholder="5000XXXXXX" required>
+        <label>Данс эзэмшигчийн нэр</label>
+        <input id="rHolder" placeholder="Б. Бат" required>
+        <div class="err" id="regErr"></div>
+        <button class="btn" id="regBtn" type="submit">Бүртгүүлж линк авах</button>
+      </form>
+
+      <form id="loginForm" style="display:none;">
+        <label>Агентаар бүртгүүлсэн утасны дугаар</label>
+        <input id="lPhone" type="tel" inputmode="numeric" placeholder="9911XXXX" required>
+        <div class="err" id="loginErr"></div>
+        <button class="btn" id="loginBtn" type="submit">Нэвтрэх</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===== Dashboard ===== -->
+  <div id="dashView" style="display:none;">
+    <div class="hello" id="hello"></div>
+    <div class="codebox">
+      <div style="font-size:.78rem; color:var(--dim);">Таны агентын код</div>
+      <div class="code" id="dCode"></div>
+      <div class="link" id="dLink"></div>
+      <div class="row">
+        <button class="btn" id="copyBtn">🔗 Линк хуулах</button>
+        <button class="btn ghost" id="shareBtn">📤 Хуваалцах</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="v" id="sSignups">0</div><div class="l">Бүртгүүлсэн хүн</div></div>
+      <div class="stat"><div class="v" id="sPaid">0</div><div class="l">Төлбөр төлсөн</div></div>
+      <div class="stat hl"><div class="v" id="sPending">0₮</div><div class="l">Авах шагнал (шилжүүлэгдээгүй)</div></div>
+      <div class="stat"><div class="v" id="sOut">0₮</div><div class="l">Нийт авсан</div></div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center;">
+        <b>Таны урьсан хүмүүс</b>
+        <button class="pill" id="refreshBtn" style="border:0; cursor:pointer;">↻ Шинэчлэх</button>
+      </div>
+      <table><tbody id="recentBody"></tbody></table>
+    </div>
+
+    <div class="foot" id="bankLine"></div>
+    <button class="btn ghost" id="logoutBtn" style="margin-top:14px;">Гарах</button>
+  </div>
+
+  <div class="foot">Шагнал зөвхөн таны линк/кодоор шинээр бүртгүүлсэн хүний <b>анхны төлбөрт</b> нэг удаа олгогдоно. Өөрийгөө бүртгүүлэх, хуурамч бүртгэл үүсгэхийг хориглоно.</div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  const $ = id => document.getElementById(id);
+  const fmt = n => Number(n || 0).toLocaleString('en-US') + '₮';
+  let agent = null;
+
+  fetch('/api/agents/config').then(r => r.json()).then(d => { $('rewardTxt').textContent = fmt(d.commission); }).catch(() => {});
+
+  function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 1800); }
+  function setTab(tab){
+    $('tabReg').classList.toggle('active', tab === 'reg');
+    $('tabLogin').classList.toggle('active', tab === 'login');
+    $('regForm').style.display = tab === 'reg' ? '' : 'none';
+    $('loginForm').style.display = tab === 'login' ? '' : 'none';
+  }
+  $('tabReg').onclick = () => setTab('reg');
+  $('tabLogin').onclick = () => setTab('login');
+
+  function refLink(code){ return location.origin + '/?ref=' + code; }
+
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+  function showDash(d){
+    agent = d.agent;
+    try { localStorage.setItem('nk_agent_phone', agent.phone); } catch(e){}
+    $('authView').style.display = 'none';
+    $('dashView').style.display = '';
+    $('hello').textContent = 'Сайн байна уу, ' + agent.name + ' 👋';
+    $('dCode').textContent = agent.code;
+    $('dLink').textContent = refLink(agent.code);
+    $('sSignups').textContent = d.stats.signups;
+    $('sPaid').textContent = d.stats.paidUsers;
+    $('sPending').textContent = fmt(d.stats.pending);
+    $('sOut').textContent = fmt(d.stats.paidOut);
+    $('bankLine').textContent = 'Шагнал шилжих данс: ' + agent.bank + ' ' + agent.account + ' (' + agent.holder + ')';
+    const rows = d.recent || [];
+    $('recentBody').innerHTML = rows.length ? rows.map(r => {
+      let pill = '<span class="pill">Төлбөр хүлээгдэж буй</span>';
+      if (r.rewardStatus === 'pending') pill = '<span class="pill pending">+' + fmt(r.reward) + ' удахгүй</span>';
+      if (r.rewardStatus === 'paid') pill = '<span class="pill paid">+' + fmt(r.reward) + ' шилжсэн</span>';
+      if (r.rewardStatus === 'cancelled') pill = '<span class="pill">Цуцлагдсан</span>';
+      return '<tr><td>' + esc(r.phone) + '<div class="hint">' + new Date(r.joinedAt).toLocaleDateString() + '</div></td><td>' + pill + '</td></tr>';
+    }).join('') : '<tr><td class="empty" colspan="2">Одоогоор хүн бүртгүүлээгүй байна. Линкээ хуваалцаад эхлээрэй!</td></tr>';
+  }
+
+  async function login(phone, silent){
+    const r = await fetch('/api/agents/login', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ phone }) });
+    const d = await r.json();
+    if (!r.ok) { if (!silent) $('loginErr').textContent = d.error || 'Алдаа гарлаа.'; return false; }
+    showDash(d); return true;
+  }
+
+  $('regForm').onsubmit = async (e) => {
+    e.preventDefault();
+    $('regErr').textContent = '';
+    $('regBtn').disabled = true;
+    try {
+      const r = await fetch('/api/agents/register', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({
+        name: $('rName').value, phone: $('rPhone').value, bank: $('rBank').value, account: $('rAccount').value, holder: $('rHolder').value
+      })});
+      const d = await r.json();
+      if (!r.ok) { $('regErr').textContent = d.error || 'Алдаа гарлаа.'; }
+      else { showDash(d); toast('Амжилттай! Таны код: ' + d.agent.code); }
+    } catch(err) { $('regErr').textContent = 'Сүлжээний алдаа гарлаа.'; }
+    $('regBtn').disabled = false;
+  };
+
+  $('loginForm').onsubmit = async (e) => {
+    e.preventDefault();
+    $('loginErr').textContent = '';
+    $('loginBtn').disabled = true;
+    try { await login($('lPhone').value); } catch(err) { $('loginErr').textContent = 'Сүлжээний алдаа гарлаа.'; }
+    $('loginBtn').disabled = false;
+  };
+
+  $('copyBtn').onclick = async () => {
+    const link = refLink(agent.code);
+    try { await navigator.clipboard.writeText(link); toast('Линк хуулагдлаа ✓'); }
+    catch(e){ prompt('Линкээ хуулна уу:', link); }
+  };
+  $('shareBtn').onclick = async () => {
+    const link = refLink(agent.code);
+    const text = 'NextKino дээр шинэ кино, цувралуудыг монгол хадмалтай үзээрэй 🎬 Энэ линкээр бүртгүүлээрэй:';
+    if (navigator.share) { try { await navigator.share({ title:'NextKino', text, url: link }); } catch(e){} }
+    else { try { await navigator.clipboard.writeText(text + ' ' + link); toast('Текст хуулагдлаа ✓'); } catch(e){} }
+  };
+  $('refreshBtn').onclick = () => agent && login(agent.phone, true).then(() => toast('Шинэчлэгдлээ'));
+  $('logoutBtn').onclick = () => { try { localStorage.removeItem('nk_agent_phone'); } catch(e){} location.reload(); };
+
+  // Auto-login if this device was used before.
+  let saved = null; try { saved = localStorage.getItem('nk_agent_phone'); } catch(e){}
+  if (saved) login(saved, true).catch(() => {});
+})();
+</script>
+</body>
+</html>

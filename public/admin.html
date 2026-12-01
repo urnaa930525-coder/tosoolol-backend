@@ -74,6 +74,10 @@
   <h3 style="margin-top:40px;">Дансаар шилжүүлсэн хүсэлтүүд</h3>
   <div id="manualRequests"></div>
 
+  <h3 style="margin-top:40px;">Агентууд & шагнал</h3>
+  <div id="agentsSummary" style="font-size:0.85rem; color:#9DAEAF; margin-bottom:8px;"></div>
+  <div id="agentsList"></div>
+
 <script>
 const form = document.getElementById('uploadForm');
 const result = document.getElementById('result');
@@ -88,6 +92,7 @@ saveTokenBtn.addEventListener('click', () => {
   result.textContent = 'Токен хадгалагдлаа.';
   loadVideos();
   loadManualRequests();
+  loadAgents();
 });
 
 function adminFetch(url, opts = {}) {
@@ -118,6 +123,43 @@ async function rejectReq(id) {
 }
 window.approveReq = approveReq;
 window.rejectReq = rejectReq;
+
+// ---------- Agents ----------
+const agentsEl = document.getElementById('agentsList');
+const agentsSummaryEl = document.getElementById('agentsSummary');
+function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+async function loadAgents() {
+  const res = await adminFetch('/api/admin/agents');
+  if (res.status === 401) { agentsEl.innerHTML = ''; agentsSummaryEl.textContent = ''; return; }
+  const list = await res.json();
+  const totalPending = list.reduce((s, a) => s + a.pending, 0);
+  const totalPaid = list.reduce((s, a) => s + a.paidUsers, 0);
+  agentsSummaryEl.innerHTML = `Нийт агент: <b>${list.length}</b> · Төлсөн хэрэглэгч: <b>${totalPaid}</b> · Шилжүүлэх ёстой: <b style="color:#E3A24B;">${totalPending.toLocaleString()}₮</b>`;
+  agentsEl.innerHTML = list.map(a => `
+    <div class="vid" style="flex-wrap:wrap; ${a.active ? '' : 'opacity:.5;'}">
+      <div style="min-width:0;">
+        <b>${escHtml(a.code)}</b> — ${escHtml(a.name)} (${escHtml(a.phone)})<br>
+        <span style="color:#9DAEAF;">${escHtml(a.bank)} ${escHtml(a.account)} · ${escHtml(a.holder)}</span><br>
+        Бүртгүүлсэн: ${a.signups} · Төлсөн: ${a.paidUsers} · Шилжүүлсэн: ${a.paidOut.toLocaleString()}₮
+      </div>
+      <span style="display:flex; gap:6px; align-items:center;">
+        ${a.pending > 0 ? `<b style="color:#E3A24B;">${a.pending.toLocaleString()}₮</b>
+          <button onclick="payoutAgent('${escHtml(a.code)}', ${a.pending})">Шилжүүлсэн ✓</button>` : ''}
+        <button onclick="toggleAgent('${escHtml(a.code)}')" style="background:#555;">${a.active ? 'Хаах' : 'Нээх'}</button>
+      </span>
+    </div>`).join('') || '<p style="color:#9DAEAF;">Агент алга.</p>';
+}
+async function payoutAgent(code, amount) {
+  if (!confirm(`${code} агентад ${amount.toLocaleString()}₮ шилжүүлсэн гэж тэмдэглэх үү?`)) return;
+  await adminFetch(`/api/admin/agents/${code}/payout`, { method: 'POST' });
+  loadAgents();
+}
+async function toggleAgent(code) {
+  await adminFetch(`/api/admin/agents/${code}/toggle`, { method: 'POST' });
+  loadAgents();
+}
+window.payoutAgent = payoutAgent;
+window.toggleAgent = toggleAgent;
 
 async function loadVideos() {
   const res = await fetch('/api/videos');
@@ -322,6 +364,7 @@ form.addEventListener('submit', async (e) => {
 
 loadVideos();
 loadManualRequests();
+loadAgents();
 </script>
 </body>
 </html>
