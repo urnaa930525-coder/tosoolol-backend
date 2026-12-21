@@ -131,6 +131,7 @@ function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, c => 
 async function loadAgents() {
   const res = await adminFetch('/api/admin/agents');
   if (res.status === 401) { agentsEl.innerHTML = ''; agentsSummaryEl.textContent = ''; return; }
+  if (!res.ok) { agentsEl.innerHTML = '<p style="color:#C9604C;">Агентын жагсаалтыг уншиж чадсангүй.</p>'; agentsSummaryEl.textContent = ''; return; }
   const list = await res.json();
   const totalPending = list.reduce((s, a) => s + a.pending, 0);
   const totalPaid = list.reduce((s, a) => s + a.paidUsers, 0);
@@ -271,7 +272,18 @@ async function changeCategory(id, category) {
 window.changeCategory = changeCategory;
 
 async function delVideo(id) {
-  await adminFetch('/api/videos/' + id, { method: 'DELETE' });
+  if (!confirm('Энэ бичлэгийг бүр мөсөн устгах уу? Буцаах боломжгүй.')) return;
+  result.textContent = 'Устгаж байна...';
+  try {
+    const res = await adminFetch('/api/videos/' + id, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Сервер хариу өгсөнгүй (' + res.status + ')');
+    result.textContent = 'Устгагдлаа.';
+    alert('Устгагдлаа.');
+  } catch (err) {
+    result.textContent = 'Устгаж чадсангүй: ' + err.message;
+    alert('Устгаж чадсангүй: ' + err.message);
+  }
   loadVideos();
 }
 window.delVideo = delVideo;

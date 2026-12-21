@@ -116,6 +116,17 @@ function destroyOnBunny(guid){
 }
 
 const app = express();
+
+// An async route that throws (e.g. a failed DB query) must answer with an error,
+// not crash the whole process. Express 4 does not catch rejected promises itself.
+for (const method of ['get', 'post', 'put', 'patch', 'delete']) {
+  const original = app[method].bind(app);
+  app[method] = (route, ...handlers) => original(route, ...handlers.map(h =>
+    (typeof h === 'function' && h.length < 4)
+      ? (req, res, next) => Promise.resolve(h(req, res, next)).catch(next)
+      : h));
+}
+process.on('unhandledRejection', err => console.error('Unhandled rejection:', err));
 // Render sits behind a reverse proxy, so Express needs to trust its
 // X-Forwarded-For header — otherwise express-rate-limit logs a warning
 // (and can't tell users apart) on every single request.
@@ -1161,6 +1172,8 @@ app.delete('/api/videos/:id', requireAdmin, async (req, res) => {
 
 // ---------- Error handling ----------
 app.use((err, req, res, next) => {
+  console.error(req.method, req.path, err);
+  if (res.headersSent) return next(err);
   res.status(400).json({ error: err.message || 'Алдаа гарлаа.' });
 });
 
