@@ -1056,7 +1056,8 @@
   let uploadedVideos = [];
   async function loadUploadedVideos(){
     try {
-      const res = await fetch(API_BASE + '/api/videos');
+      const pass = adultPass();
+      const res = await fetch(API_BASE + '/api/videos', { headers: pass ? { 'x-adult-pass': pass } : {} });
       if (!res.ok) return;
       const list = await res.json();
       uploadedVideos = list.map(v => ({
@@ -1117,13 +1118,15 @@
   }
 
   // ---------- 18+ age verification ----------
-  const ADULT_TTL = 30 * 24 * 3600 * 1000; // 30 хоног
-  function adultKey(){ return 'nextkino_adult_' + (USER_ID || 'guest'); }
-  function isAdultVerified(){
+  function adultKey(){ return 'nextkino_adult_pass_' + (USER_ID || 'guest'); }
+  function adultPass(){
     try {
       const o = JSON.parse(localStorage.getItem(adultKey()) || 'null');
-      return !!o && o.ok === true && (Date.now() - o.at) < ADULT_TTL;
-    } catch(e){ return false; }
+      return USER_ID && o && o.pass && o.expiresAt > Date.now() ? o.pass : null;
+    } catch(e){ return null; }
+  }
+  function isAdultVerified(){
+    return !!adultPass();
   }
   function ageFromDob(str){
     const d = new Date(str), n = new Date();
@@ -1134,20 +1137,34 @@
   }
   let adultCb = null;
   function askAdult(cb){
+    if (!USER_ID) { showEntryOverlay(); return; }
     adultCb = cb;
     document.getElementById('adultErr').textContent = '';
     document.getElementById('adultGate').classList.add('open');
   }
   document.getElementById('adultCancel').onclick = () => { adultCb = null; document.getElementById('adultGate').classList.remove('open'); };
-  document.getElementById('adultConfirm').onclick = () => {
+  document.getElementById('adultConfirm').onclick = async () => {
     const v = document.getElementById('adultDob').value;
     const err = document.getElementById('adultErr');
     if (!v) { err.textContent = 'Төрсөн огноогоо оруулна уу.'; return; }
     const age = ageFromDob(v);
     if (isNaN(age) || age < 0 || age > 120) { err.textContent = 'Огноо буруу байна.'; return; }
     if (age < 18) { err.textContent = 'Уучлаарай, энэ хэсэг 18 нас хүрсэн хүмүүст зориулагдсан.'; return; }
-    try { localStorage.setItem(adultKey(), JSON.stringify({ ok:true, at: Date.now() })); } catch(e){}
+    const btn = document.getElementById('adultConfirm');
+    btn.disabled = true;
+    try {
+      const res = await fetch(API_BASE + '/api/adult/verify', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone: USER_ID, dob: v })
+      });
+      const data = await res.json();
+      if (!res.ok) { err.textContent = data.error || 'Алдаа гарлаа.'; return; }
+      localStorage.setItem(adultKey(), JSON.stringify(data));
+      await loadUploadedVideos();
+    } catch(e) { err.textContent = 'Сүлжээний алдаа гарлаа.'; return; }
+    finally { btn.disabled = false; }
     document.getElementById('adultGate').classList.remove('open');
+    document.getElementById('adultDob').value = '';
     const cb = adultCb; adultCb = null;
     if (cb) cb();
   };

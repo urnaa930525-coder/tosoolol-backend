@@ -311,6 +311,32 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+// ---------- 18+ content: only listed for a signed-in user who confirmed their age ----------
+// The pass is signed on the server, tied to one phone number and valid 30 days.
+// The age itself is self-declared; this is not an ID check.
+const ADULT_PASS_MS = 30 * 24 * 60 * 60 * 1000;
+function signAdultPass(payload) {
+  return crypto.createHmac('sha256', 'nextkino-adult:' + ADMIN_TOKEN).update(payload).digest('hex');
+}
+function hasAdultPass(req) {
+  if (!ADMIN_TOKEN) return false;
+  if (req.get('x-admin-token') === ADMIN_TOKEN) return true;
+  const [phone, exp, sig] = String(req.get('x-adult-pass') || '').split('.');
+  if (!phone || !exp || !/^[0-9a-f]{64}$/.test(sig || '') || !(Number(exp) > Date.now())) return false;
+  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(signAdultPass(phone + '.' + exp)));
+}
+function ageFromDob(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str || ''));
+  if (!m) return NaN;
+  const [y, mo, d] = m.slice(1).map(Number);
+  const date = new Date(Date.UTC(y, mo - 1, d));
+  if (date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return NaN;
+  const now = new Date(Date.now() + 8 * 60 * 60 * 1000); // Ulaanbaatar
+  let age = now.getUTCFullYear() - y;
+  if (now.getUTCMonth() < mo - 1 || (now.getUTCMonth() === mo - 1 && now.getUTCDate() < d)) age--;
+  return age;
+}
+
 // ---------- CORS: only allow the site's own origin(s) to call the API ----------
 const ALLOWED_ORIGINS = String(process.env.ALLOWED_ORIGINS || 'https://tosoolol-backend.onrender.com,https://nextkino.live,https://www.nextkino.live')
   .split(',')
@@ -705,6 +731,18 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
   res.status(201).json({ phone: rows[0].phone, name: rows[0].name, createdAt: rows[0].created_at, isAdmin: isAdminPhone(phone) });
 });
 
+app.post('/api/adult/verify', authLimiter, async (req, res) => {
+  if (!ADMIN_TOKEN) return res.status(503).json({ error: 'Тохиргоо дутуу байна.' });
+  const phone = normalizePhone(req.body.phone);
+  const { rows } = await pool.query('SELECT phone FROM users WHERE phone = $1', [phone]);
+  if (!rows[0]) return res.status(401).json({ error: 'Эхлээд нэвтэрнэ үү.' });
+  const age = ageFromDob(req.body.dob);
+  if (!(age >= 0 && age <= 120)) return res.status(400).json({ error: 'Огноо буруу байна.' });
+  if (age < 18) return res.status(403).json({ error: 'Уучлаарай, энэ хэсэг 18 нас хүрсэн хүмүүст зориулагдсан.' });
+  const expiresAt = Date.now() + ADULT_PASS_MS;
+  const payload = phone + '.' + expiresAt;
+  res.json({ pass: payload + '.' + signAdultPass(payload), expiresAt });
+});
 app.post('/api/auth/login', authLimiter, async (req, res) => {
   const phone = normalizePhone(req.body.phone);
   if (phone.length < 8) return res.status(400).json({ error: 'Утасны дугаар буруу байна.' });
@@ -920,7 +958,10 @@ app.post('/api/admin/restore-from-bunny', requireAdmin, async (req, res) => {
 
 const bunnyChecked = new Map(); // bunny guid -> last time we re-checked its thumbnail name
 app.get('/api/videos', async (req, res) => {
-  const { rows } = await pool.query('SELECT * FROM videos ORDER BY uploaded_at ASC');
+  const { rows } = await pool.query(hasAdultPass(req)
+    ? 'SELECT * FROM videos ORDER BY uploaded_at ASC'
+    : "SELECT * FROM videos WHERE category <> 'adult' ORDER BY uploaded_at ASC");
+  res.set('Cache-Control', 'private, no-store');
   // Self-heal: Bunny videos still pointing at the guessed ".../thumbnail.jpg"
   // (and with no custom thumbnail) get the real file name from Bunny, and
   // videos without a stored duration get it too.

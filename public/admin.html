@@ -163,7 +163,7 @@ window.payoutAgent = payoutAgent;
 window.toggleAgent = toggleAgent;
 
 async function loadVideos() {
-  const res = await fetch('/api/videos');
+  const res = await adminFetch('/api/videos');
   const videos = await res.json();
   listEl.innerHTML = '<h3>Байршуулсан видеонууд (' + videos.length + ')</h3>' +
     videos.map(v => `
