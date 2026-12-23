@@ -215,8 +215,11 @@ async function initDb() {
     ALTER TABLE videos ADD COLUMN IF NOT EXISTS duration INTEGER;
   `);
   // ---------- Agent / referral tables ----------
+  // These use referral_* names because the production database already has
+  // an unrelated "agents" table with other columns. CREATE TABLE IF NOT EXISTS
+  // skipped it, so queries for agents.code / agents.name failed and broke signup.
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS agents (
+    CREATE TABLE IF NOT EXISTS referral_agents (
       code TEXT PRIMARY KEY,
       phone TEXT UNIQUE NOT NULL,
       name TEXT NOT NULL,
@@ -226,7 +229,7 @@ async function initDb() {
       active BOOLEAN NOT NULL DEFAULT true,
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
-    CREATE TABLE IF NOT EXISTS commissions (
+    CREATE TABLE IF NOT EXISTS referral_commissions (
       id BIGSERIAL PRIMARY KEY,
       agent_code TEXT NOT NULL,
       referred_phone TEXT UNIQUE NOT NULL,
@@ -459,17 +462,17 @@ function normalizeRefCode(code) {
 }
 
 // Called after any confirmed payment (QPay or approved bank transfer).
-// commissions.referred_phone is UNIQUE, so each referred user can only ever
+// referral_commissions.referred_phone is UNIQUE, so each referred user can only ever
 // generate one commission — that's what makes it "first payment only".
 async function awardCommission(userId, source, sourceRef, paymentAmount) {
   try {
     const { rows } = await pool.query('SELECT referred_by FROM users WHERE phone = $1', [userId]);
     const code = rows[0] && rows[0].referred_by;
     if (!code) return;
-    const agent = await pool.query('SELECT code, phone, active FROM agents WHERE code = $1', [code]);
+    const agent = await pool.query('SELECT code, phone, active FROM referral_agents WHERE code = $1', [code]);
     if (!agent.rows[0] || !agent.rows[0].active || agent.rows[0].phone === userId) return;
     await pool.query(
-      `INSERT INTO commissions (agent_code, referred_phone, source, source_ref, payment_amount, amount)
+      `INSERT INTO referral_commissions (agent_code, referred_phone, source, source_ref, payment_amount, amount)
        VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (referred_phone) DO NOTHING`,
       [code, userId, source, sourceRef, paymentAmount || null, COMMISSION_AMOUNT]
     );
@@ -720,7 +723,7 @@ app.post('/api/auth/register', authLimiter, async (req, res) => {
   let referredBy = null;
   const refCode = normalizeRefCode(req.body.refCode);
   if (refCode) {
-    const a = await pool.query('SELECT code, phone FROM agents WHERE code = $1 AND active = true', [refCode]);
+    const a = await pool.query('SELECT code, phone FROM referral_agents WHERE code = $1 AND active = true', [refCode]);
     if (a.rows[0] && a.rows[0].phone !== phone) referredBy = a.rows[0].code;
   }
 
@@ -780,7 +783,7 @@ async function agentStats(code) {
        COUNT(*)::int AS paid_users,
        COALESCE(SUM(amount) FILTER (WHERE status = 'pending'), 0)::numeric AS pending,
        COALESCE(SUM(amount) FILTER (WHERE status = 'paid'), 0)::numeric AS paid_out
-     FROM commissions WHERE agent_code = $1 AND status <> 'cancelled'`,
+     FROM referral_commissions WHERE agent_code = $1 AND status <> 'cancelled'`,
     [code]
   );
   const s = sums.rows[0];
@@ -808,7 +811,7 @@ app.get('/api/agents/config', (req, res) => {
 // Used by the signup form to show "Урьсан: <name>" for a ?ref= link.
 app.get('/api/ref/:code', async (req, res) => {
   const code = normalizeRefCode(req.params.code);
-  const { rows } = await pool.query('SELECT name FROM agents WHERE code = $1 AND active = true', [code]);
+  const { rows } = await pool.query('SELECT name FROM referral_agents WHERE code = $1 AND active = true', [code]);
   if (!rows[0]) return res.json({ valid: false });
   res.json({ valid: true, code, name: rows[0].name.split(' ')[0] });
 });
@@ -823,19 +826,19 @@ app.post('/api/agents/register', authLimiter, async (req, res) => {
   if (!name) return res.status(400).json({ error: 'Нэрээ оруулна уу.' });
   if (!bank || account.length < 6 || !holder) return res.status(400).json({ error: 'Шагнал авах банкны мэдээллээ бүрэн оруулна уу.' });
 
-  const existing = await pool.query('SELECT code FROM agents WHERE phone = $1', [phone]);
+  const existing = await pool.query('SELECT code FROM referral_agents WHERE phone = $1', [phone]);
   if (existing.rows[0]) return res.status(409).json({ error: 'Энэ дугаар агентаар бүртгэлтэй байна. "Нэвтрэх" дээр дарна уу.' });
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = randomAgentCode();
     try {
       const { rows } = await pool.query(
-        `INSERT INTO agents (code, phone, name, bank, account, holder) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+        `INSERT INTO referral_agents (code, phone, name, bank, account, holder) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
         [code, phone, name.slice(0, 80), bank, account, holder]
       );
       return res.status(201).json({ agent: agentPublicJson(rows[0]), stats: await agentStats(code), commission: COMMISSION_AMOUNT, recent: [] });
     } catch (e) {
-      if (e.code === '23505' && /agents_pkey/.test(e.constraint || '')) continue; // code collision, retry
+      if (e.code === '23505' && /referral_agents_pkey/.test(e.constraint || '')) continue; // code collision, retry
       if (e.code === '23505') return res.status(409).json({ error: 'Энэ дугаар агентаар бүртгэлтэй байна.' });
       console.error('agent register failed:', e.message);
       return res.status(500).json({ error: 'Алдаа гарлаа.' });
@@ -846,12 +849,12 @@ app.post('/api/agents/register', authLimiter, async (req, res) => {
 
 app.post('/api/agents/login', authLimiter, async (req, res) => {
   const phone = normalizePhone(req.body.phone);
-  const { rows } = await pool.query('SELECT * FROM agents WHERE phone = $1', [phone]);
+  const { rows } = await pool.query('SELECT * FROM referral_agents WHERE phone = $1', [phone]);
   if (!rows[0]) return res.status(404).json({ error: 'Энэ дугаар агентаар бүртгэлгүй байна. Эхлээд бүртгүүлнэ үү.' });
   const agent = rows[0];
   const recent = await pool.query(
     `SELECT u.phone, u.created_at, c.amount, c.status, c.created_at AS paid_at
-       FROM users u LEFT JOIN commissions c ON c.referred_phone = u.phone
+       FROM users u LEFT JOIN referral_commissions c ON c.referred_phone = u.phone
       WHERE u.referred_by = $1 ORDER BY u.created_at DESC LIMIT 50`,
     [agent.code]
   );
@@ -874,10 +877,10 @@ app.get('/api/admin/agents', requireAdmin, async (req, res) => {
   const { rows } = await pool.query(`
     SELECT a.*,
       (SELECT COUNT(*) FROM users u WHERE u.referred_by = a.code)::int AS signups,
-      (SELECT COUNT(*) FROM commissions c WHERE c.agent_code = a.code AND c.status <> 'cancelled')::int AS paid_users,
-      (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.agent_code = a.code AND c.status = 'pending')::numeric AS pending,
-      (SELECT COALESCE(SUM(amount),0) FROM commissions c WHERE c.agent_code = a.code AND c.status = 'paid')::numeric AS paid_out
-    FROM agents a ORDER BY pending DESC, a.created_at ASC`);
+      (SELECT COUNT(*) FROM referral_commissions c WHERE c.agent_code = a.code AND c.status <> 'cancelled')::int AS paid_users,
+      (SELECT COALESCE(SUM(amount),0) FROM referral_commissions c WHERE c.agent_code = a.code AND c.status = 'pending')::numeric AS pending,
+      (SELECT COALESCE(SUM(amount),0) FROM referral_commissions c WHERE c.agent_code = a.code AND c.status = 'paid')::numeric AS paid_out
+    FROM referral_agents a ORDER BY pending DESC, a.created_at ASC`);
   res.json(rows.map(a => ({
     code: a.code, name: a.name, phone: a.phone,
     bank: a.bank, account: a.account, holder: a.holder, active: a.active,
@@ -890,7 +893,7 @@ app.get('/api/admin/agents', requireAdmin, async (req, res) => {
 // Mark every pending commission of one agent as paid (after you transfer the money).
 app.post('/api/admin/agents/:code/payout', requireAdmin, async (req, res) => {
   const { rows } = await pool.query(
-    `UPDATE commissions SET status = 'paid', paid_at = now()
+    `UPDATE referral_commissions SET status = 'paid', paid_at = now()
       WHERE agent_code = $1 AND status = 'pending' RETURNING amount`,
     [normalizeRefCode(req.params.code)]
   );
@@ -899,7 +902,7 @@ app.post('/api/admin/agents/:code/payout', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/agents/:code/toggle', requireAdmin, async (req, res) => {
   const { rows } = await pool.query(
-    'UPDATE agents SET active = NOT active WHERE code = $1 RETURNING active',
+    'UPDATE referral_agents SET active = NOT active WHERE code = $1 RETURNING active',
     [normalizeRefCode(req.params.code)]
   );
   if (!rows[0]) return res.status(404).json({ error: 'Агент олдсонгүй.' });
