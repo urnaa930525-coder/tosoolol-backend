@@ -701,6 +701,7 @@
   .hero h2.display, .row-head h3, .tagline-title, .entry-tagline { font-family: 'Inter', 'Roboto', 'Arial', sans-serif !important; }
   .brand-mark, .brand-mark span, .entry-brand, .entry-logo { font-family: 'Fraunces', serif !important; }
   .entry-social { display:flex; gap:12px; }
+  .entry-social a[href="#"] { display:none; } /* жинхэнэ хаяг оруулмагц өөрөө гарна */
   .entry-social a { width:40px; height:40px; border-radius:12px; display:flex; align-items:center; justify-content:center; color:#fff;
     background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.18); transition:.2s; }
   .entry-social a:hover { background:linear-gradient(135deg,#3d5afe,#c13cff); transform:translateY(-2px); }
@@ -925,7 +926,7 @@
     <div class="content">
       <section class="tagline">
         <h1 class="tagline-title">Your Story Begins Here</h1>
-        <p class="tagline-sub">Сэтгэл хөдөлгөм кино, цуврал контентуудыг нэг л удаа төлж, хүссэнээрээ хязгааргүй үзээрэй.</p>
+        <p class="tagline-sub">Сэтгэл хөдөлгөм кино, цуврал контентуудыг нэг гишүүнчлэлээр хязгааргүй үзээрэй.</p>
       </section>
 
       <section class="hero" id="hero">
