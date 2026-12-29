@@ -6,7 +6,7 @@
 <title>NextKino — Кино, Цуврал, AI контент</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Work+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Fira+Sans+Extra+Condensed:ital,wght@0,400;0,500;0,600;0,700;0,800;1,700;1,800;1,900&family=Ubuntu:wght@300;400;500;700&family=Montserrat:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Work+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=Fira+Sans+Extra+Condensed:ital,wght@0,400;0,500;0,600;0,700;0,800;1,700;1,800;1,900&family=Ubuntu:wght@300;400;500;700&family=Montserrat:wght@500;600;700;800&family=Tinos:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
 <style>
   :root {
     --bg: #0A0E27;
@@ -1020,6 +1020,13 @@
   .mf-hero-year, .hero-meta, .hero p.sub, #heroInfo, #heroList, .mf-new { display: none !important; }
   .mf-hero-stats { margin-bottom: 30px; }
   .mf-hero-info { padding-top: 40px; }
+
+  /* ----- all text in Times New Roman ----- */
+  :root { --mf-font: 'Times New Roman', Tinos, Times, serif; --mf-title: 'Times New Roman', Tinos, Times, serif; }
+  body, button, input, textarea, select, h1, h2, h3, h4, p, span, a, label, small, b, strong, div,
+  .brand-mark, .brand-mark span, .entry-brand, .entry-logo, .entry-tagline, .entry-sub, .hero h2.display, .detail-title,
+  .row-head h3, .mf-card-title, .poster-title, .mf-link, .mf-user, .nav-item, .tagline-title { font-family: 'Times New Roman', Tinos, Times, serif !important; }
+  .hero h2.display { font-weight: 700 !important; }
 
   /* ----- tablet & phone ----- */
   @media (max-width: 1080px) {
