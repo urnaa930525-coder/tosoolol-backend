@@ -1014,6 +1014,13 @@
   .btn-play, .btn-ghost { text-transform: none !important; letter-spacing: .01em !important; }
   #rows { margin-top: 0 !important; position: relative; z-index: 1; }
 
+  /* ----- simplified hero: title, duration, language, Watch ----- */
+  .hero h2.display { font-family: Arial, 'Helvetica Neue', Helvetica, sans-serif !important; font-weight: 700 !important;
+    font-size: clamp(1.6rem, 2.7vw, 2.35rem) !important; line-height: 1.2 !important; margin: 0 0 18px !important; }
+  .mf-hero-year, .hero-meta, .hero p.sub, #heroInfo, #heroList, .mf-new { display: none !important; }
+  .mf-hero-stats { margin-bottom: 30px; }
+  .mf-hero-info { padding-top: 40px; }
+
   /* ----- tablet & phone ----- */
   @media (max-width: 1080px) {
     .mf-nav { gap: 22px; }
@@ -1030,7 +1037,8 @@
     .mf-hero-poster { flex-basis: 118px; margin-bottom: -26px; border-radius: 6px; }
     .mf-hero-info { padding-bottom: 40px; }
     .mf-hero-year { font-size: .9rem; }
-    .hero h2.display { font-size: 1.75rem !important; margin-bottom: 12px !important; }
+    .hero h2.display { font-size: 1.35rem !important; margin-bottom: 12px !important; }
+    .mf-hero-info { padding-top: 6px; }
     .hero-meta { margin-bottom: 12px !important; }
     .hero-chip, .hero-chip.hl { font-size: .86rem !important; }
     .hero-chip + .hero-chip::before { margin: 0 10px !important; }
