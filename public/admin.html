@@ -20,6 +20,39 @@
     background: rgba(0,0,0,0.6);
     line-height: 1.3;
   }
+
+  /* ===== Cinema theme ===== */
+  body { font-family: 'Times New Roman', Tinos, Times, serif; background: #1c1d21; color: #fff; max-width: 760px; }
+  h1, h3 { letter-spacing: .02em; }
+  label { color: #a9aab2; }
+  input, select, textarea { background: #2a2b31; border: 1px solid transparent; color: #fff; font-family: inherit; font-size: .95rem; padding: 9px 10px; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: #ec1c24; }
+  button { background: #ec1c24; color: #fff; border-radius: 999px; font-family: inherit; font-weight: 600; }
+  button:hover { background: #ff2f37; }
+  #result { background: #222327; }
+  .vid { background: #222327 !important; }
+  .vid-block { margin-bottom: 10px; }
+  .vid-title { font-size: .98rem; }
+  .vid-sub { color: #9a9ba3; font-size: .8rem; }
+  .vid-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  .vid button, .editor button { margin: 0; padding: 7px 14px; font-size: .8rem; }
+  .vid .b-edit { background: #ec1c24; }
+  .vid .b-dim, .editor .b-dim { background: #3a3b42; }
+  .vid .b-dim:hover, .editor .b-dim:hover { background: #4a4b53; }
+  .editor { background: #26272c; border-left: 3px solid #ec1c24; border-radius: 0 0 8px 8px; padding: 6px 16px 16px; margin-top: -6px; }
+  .editor label { margin-top: 12px; }
+  .ed-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { background: #3a3b42 !important; padding: 5px 12px !important; font-size: .75rem !important; font-weight: 500 !important; }
+  .chip:hover { background: #ec1c24 !important; }
+  .chip-x { background: transparent !important; border: 1px solid #555 !important; }
+  .b-save { margin-top: 14px !important; padding: 10px 26px !important; font-size: .9rem !important; }
+  .ed-media { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 18px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+  .ed-media button { margin: 6px 6px 0 0 !important; }
+  .hint { font-size: .72rem; color: #8e8f97; margin-top: 6px; }
+  .ed-danger { margin-top: 16px; text-align: right; }
+  .b-del { background: transparent !important; border: 1px solid #ec1c24 !important; color: #ff6a70 !important; }
+  @media (max-width: 600px) { .ed-row, .ed-media { grid-template-columns: 1fr; } .vid { flex-wrap: wrap; } }
 </style>
 </head>
 <script src="https://cdn.jsdelivr.net/npm/tus-js-client@4/dist/tus.min.js"></script>
@@ -162,30 +195,123 @@ async function toggleAgent(code) {
 window.payoutAgent = payoutAgent;
 window.toggleAgent = toggleAgent;
 
+const CAT_OPTS = [['ai','AI кино'],['movie','Кино'],['series','Цуврал'],['show','Нэвтрүүлэг'],['adult','🔞 18+']];
+const BADGE_PRESETS = ['Монгол хэлээр', 'Хадмалтай', 'Шинэ', '1-р анги'];
+const openEditors = new Set();
+
 async function loadVideos() {
   const res = await adminFetch('/api/videos');
   const videos = await res.json();
+  window._videos = videos;
   listEl.innerHTML = '<h3>Байршуулсан видеонууд (' + videos.length + ')</h3>' +
-    videos.map(v => `
-      <div class="vid-block">
+    videos.slice().reverse().map(v => `
+      <div class="vid-block" id="vb-${v.id}">
         <div class="vid">
           <span class="vid-info">
-            ${v.thumbnailUrl ? `<img class="vid-thumb" src="${v.thumbnailUrl}" alt="">` : ''}
-            <span>${v.title} — ${v.category} (${(v.size/1024/1024).toFixed(1)} MB)${v.subtitleUrl ? ' · 📝 ' + (v.subtitleLang||'').toUpperCase() : ''}</span>
+            ${v.thumbnailUrl ? `<img class="vid-thumb" src="${escHtml(v.thumbnailUrl)}" alt="">` : '<span class="vid-thumb"></span>'}
+            <span>
+              <b class="vid-title">${escHtml(v.title)}</b><br>
+              <span class="vid-sub">${escHtml((CAT_OPTS.find(c => c[0] === v.category) || [,''])[1])}${v.badge ? ' · ' + escHtml(v.badge) : ''}${v.subtitleUrl ? ' · 📝 ' + escHtml((v.subtitleLang||'').toUpperCase()) : ''} · ${(v.size/1024/1024).toFixed(0)} MB</span>
+            </span>
           </span>
-          <span>
-            <select onchange="changeCategory(${v.id}, this.value)" style="padding:6px;border-radius:8px;">
-              ${[['ai','AI кино'],['movie','Кино'],['series','Цуврал'],['show','Нэвтрүүлэг'],['adult','🔞 18+']].map(([k,l]) => `<option value="${k}"${v.category===k?' selected':''}>${l}</option>`).join('')}
-            </select>
-            <button onclick="togglePreview(${v.id})" style="background:#4B3F92;">Урьдчилан үзэх</button>
-            <button onclick="pickThumbnail(${v.id})" style="background:#2E7D6B;">Thumbnail солих</button>
-            <button onclick="delVideo(${v.id})">Устгах</button>
+          <span class="vid-actions">
+            <button class="b-edit" onclick="toggleEditor(${v.id})">✏️ Засах</button>
+            <button class="b-dim" onclick="togglePreview(${v.id})">▶ Үзэх</button>
           </span>
+        </div>
+        <div class="editor" id="ed-${v.id}" style="display:${openEditors.has(v.id) ? 'block' : 'none'}">
+          <label>Киноны нэр</label>
+          <input type="text" id="ed-title-${v.id}" value="${escHtml(v.title)}">
+          <div class="ed-row">
+            <div>
+              <label>Ангилал</label>
+              <select id="ed-cat-${v.id}">${CAT_OPTS.map(([k,l]) => `<option value="${k}"${v.category===k?' selected':''}>${l}</option>`).join('')}</select>
+            </div>
+            <div>
+              <label>Шошго (badge) — картын улаан шошго</label>
+              <input type="text" id="ed-badge-${v.id}" value="${escHtml(v.badge || '')}" placeholder="Хоосон бол шошгогүй">
+            </div>
+          </div>
+          <div class="chips">
+            ${BADGE_PRESETS.map(b => `<button type="button" class="chip" onclick="setBadge(${v.id}, '${b}')">${b}</button>`).join('')}
+            <button type="button" class="chip chip-x" onclick="setBadge(${v.id}, '')">✕ Шошго хасах</button>
+          </div>
+          <label>Тайлбар</label>
+          <textarea id="ed-desc-${v.id}" rows="3">${escHtml(v.description || '')}</textarea>
+          <button class="b-save" onclick="saveVideo(${v.id})">💾 Хадгалах</button>
+
+          <div class="ed-media">
+            <div>
+              <label>Зураг (постер)</label>
+              <button class="b-dim" onclick="pickThumbnail(${v.id})">🖼 Зураг солих</button>
+              <div class="hint">Босоо (2:3) постер хамгийн гоё харагдана.</div>
+            </div>
+            <div>
+              <label>Хадмал ${v.subtitleUrl ? '✓ (' + escHtml((v.subtitleLang||'mn').toUpperCase()) + ')' : '— байхгүй'}</label>
+              <select id="ed-sublang-${v.id}" style="width:auto;">
+                <option value="mn"${v.subtitleLang!=='en'?' selected':''}>Монгол</option>
+                <option value="en"${v.subtitleLang==='en'?' selected':''}>Англи</option>
+              </select>
+              <button class="b-dim" onclick="pickSubtitle(${v.id})">📝 ${v.subtitleUrl ? 'Хадмал солих' : 'Хадмал нэмэх'}</button>
+              ${v.subtitleUrl ? `<button class="b-dim" onclick="removeSubtitle(${v.id})">Хадмал хасах</button>` : ''}
+            </div>
+          </div>
+          <div class="ed-danger"><button class="b-del" onclick="delVideo(${v.id})">🗑 Видеог устгах</button></div>
         </div>
         <div id="preview-${v.id}" style="display:none; margin:8px 0 16px;"></div>
       </div>`).join('');
-  window._videos = videos;
 }
+
+function toggleEditor(id) {
+  const el = document.getElementById('ed-' + id);
+  const open = el.style.display === 'none';
+  el.style.display = open ? 'block' : 'none';
+  if (open) openEditors.add(id); else openEditors.delete(id);
+}
+function setBadge(id, text) { document.getElementById('ed-badge-' + id).value = text; }
+async function saveVideo(id) {
+  const body = {
+    title: document.getElementById('ed-title-' + id).value,
+    category: document.getElementById('ed-cat-' + id).value,
+    badge: document.getElementById('ed-badge-' + id).value,
+    description: document.getElementById('ed-desc-' + id).value
+  };
+  result.textContent = 'Хадгалж байна...';
+  try {
+    const res = await adminFetch('/api/videos/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Алдаа (' + res.status + ')');
+    result.textContent = '✓ "' + data.title + '" хадгалагдлаа.';
+    loadVideos();
+  } catch (err) { result.textContent = 'Алдаа: ' + err.message; }
+}
+function pickSubtitle(id) {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.srt,.vtt';
+  input.onchange = async () => {
+    if (!input.files[0]) return;
+    const fd = new FormData();
+    fd.append('subtitle', input.files[0]);
+    fd.append('subtitleLang', document.getElementById('ed-sublang-' + id).value);
+    result.textContent = 'Хадмал байршуулж байна...';
+    try {
+      const res = await adminFetch('/api/videos/' + id + '/subtitle', { method: 'POST', body: fd });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Алдаа');
+      result.textContent = '✓ Хадмал шинэчлэгдлээ.';
+      loadVideos();
+    } catch (err) { result.textContent = 'Алдаа: ' + err.message; }
+  };
+  input.click();
+}
+async function removeSubtitle(id) {
+  if (!confirm('Хадмалыг хасах уу?')) return;
+  const res = await adminFetch('/api/videos/' + id + '/subtitle', { method: 'DELETE' });
+  result.textContent = res.ok ? '✓ Хадмал хасагдлаа.' : 'Алдаа гарлаа.';
+  loadVideos();
+}
+window.toggleEditor = toggleEditor; window.setBadge = setBadge; window.saveVideo = saveVideo;
+window.pickSubtitle = pickSubtitle; window.removeSubtitle = removeSubtitle;
 
 function togglePreview(id) {
   const box = document.getElementById('preview-' + id);

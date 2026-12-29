@@ -1536,6 +1536,7 @@ window.mfFit = function(img){
 
   // ---------- Hero ----------
   let heroCurrent = null;
+  function escAttr(t){ return String(t == null ? '' : t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
   function heroImg(v){
     return (v.isUploaded && v.thumbnailUrl) ? `<img src="${v.thumbnailUrl}" alt="" onerror="this.style.display='none'">` : artSVG(v, true);
   }
@@ -1569,7 +1570,7 @@ window.mfFit = function(img){
     const mins = v.length ? Math.round(v.length / 60) : 0;
     stats.innerHTML =
       (mins ? `<span><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>${mins} мин.</span>` : '') +
-      `<span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 13h4M13 13h4M7 16h7"/></svg>${v.subtitleUrl ? 'Хадмалтай' : (v.badge || 'Монгол хэлээр')}</span>` +
+      ((v.badge || v.subtitleUrl) ? `<span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 13h4M13 13h4M7 16h7"/></svg>${escAttr(v.badge || 'Хадмалтай')}</span>` : '') +
       (v === latestUpload ? `<span class="mf-new"><i></i>Шинэ</span>` : '');
     // "My list" = favourites
     const listBtn = document.getElementById('heroList');

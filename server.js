@@ -1168,6 +1168,86 @@ app.patch('/api/videos/:id/category', requireAdmin, express.json(), async (req, 
   }
 });
 
+// Edit a video's details after upload (admin only). Any field left out is kept.
+app.patch('/api/videos/:id', requireAdmin, express.json(), async (req, res) => {
+  const b = req.body || {};
+  const sets = [], vals = [];
+  const add = (col, val) => { vals.push(val); sets.push(`${col} = $${vals.length}`); };
+  if (b.title !== undefined) {
+    const title = String(b.title).trim().slice(0, 200);
+    if (!title) return res.status(400).json({ error: 'Нэр хоосон байж болохгүй.' });
+    add('title', title);
+  }
+  if (b.description !== undefined) add('description', String(b.description).trim().slice(0, 3000));
+  if (b.badge !== undefined) add('badge', String(b.badge).trim().slice(0, 60));
+  if (b.category !== undefined) {
+    if (!['series', 'movie', 'show', 'ai', 'adult'].includes(b.category)) return res.status(400).json({ error: 'Ангилал буруу байна.' });
+    add('category', b.category);
+  }
+  if (b.subtitleLang !== undefined) {
+    if (!['mn', 'en'].includes(b.subtitleLang)) return res.status(400).json({ error: 'Хадмалын хэл буруу байна.' });
+    add('subtitle_lang', b.subtitleLang);
+  }
+  if (!sets.length) return res.status(400).json({ error: 'Өөрчлөх зүйл алга.' });
+  try {
+    vals.push(req.params.id);
+    const { rows } = await pool.query(`UPDATE videos SET ${sets.join(', ')} WHERE id = $${vals.length} RETURNING *`, vals);
+    if (!rows[0]) return res.status(404).json({ error: 'Видео олдсонгүй.' });
+    res.json(videoRowToJson(rows[0]));
+  } catch (e) {
+    console.error('Video update failed:', e.message);
+    res.status(500).json({ error: 'Хадгалахад алдаа гарлаа: ' + e.message });
+  }
+});
+
+// Add or replace a video's subtitle file (.srt or .vtt).
+app.post('/api/videos/:id/subtitle', requireAdmin, upload.single('subtitle'), async (req, res) => {
+  const file = req.file;
+  if (!file) return res.status(400).json({ error: 'Хадмал файл олдсонгүй.' });
+  const cleanup = (p) => { try { if (p && fs.existsSync(p)) fs.unlinkSync(p); } catch (e) {} };
+  const { rows } = await pool.query('SELECT * FROM videos WHERE id = $1', [req.params.id]);
+  const video = rows[0];
+  if (!video) { cleanup(file.path); return res.status(404).json({ error: 'Видео олдсонгүй.' }); }
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (!['.srt', '.vtt'].includes(ext)) { cleanup(file.path); return res.status(400).json({ error: 'Зөвхөн .srt эсвэл .vtt файл оруулна уу.' }); }
+  let vttPath = file.path;
+  try {
+    if (ext !== '.vtt') {
+      const srtContent = fs.readFileSync(file.path, 'utf-8');
+      const vttContent = 'WEBVTT\n\n' + srtContent
+        .replace(/\r\n/g, '\n')
+        .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
+        .replace(/^(\d{2}:\d{2}:\d{2}\.\d{3} --> \d{2}:\d{2}:\d{2}\.\d{3})\s*$/gm, '$1 line:75%');
+      vttPath = file.path + '.vtt';
+      fs.writeFileSync(vttPath, vttContent, 'utf-8');
+      cleanup(file.path);
+    }
+    const subUpload = await uploadToCloudinary(vttPath, { resource_type: 'raw', folder: 'nextkino/subtitles', format: 'vtt' });
+    if (video.subtitle_public_id) await destroyOnCloudinary(video.subtitle_public_id, 'raw');
+    const lang = ['mn', 'en'].includes(req.body && req.body.subtitleLang) ? req.body.subtitleLang : (video.subtitle_lang || 'mn');
+    const { rows: updated } = await pool.query(
+      'UPDATE videos SET subtitle_url = $1, subtitle_public_id = $2, subtitle_lang = $3 WHERE id = $4 RETURNING *',
+      [subUpload.secure_url, subUpload.public_id, lang, req.params.id]
+    );
+    res.json(videoRowToJson(updated[0]));
+  } catch (e) {
+    console.error('Subtitle upload failed:', e.message);
+    res.status(500).json({ error: 'Хадмал байршуулахад алдаа гарлаа: ' + e.message });
+  } finally {
+    cleanup(vttPath);
+  }
+});
+
+app.delete('/api/videos/:id/subtitle', requireAdmin, async (req, res) => {
+  const { rows } = await pool.query('SELECT * FROM videos WHERE id = $1', [req.params.id]);
+  const video = rows[0];
+  if (!video) return res.status(404).json({ error: 'Видео олдсонгүй.' });
+  if (video.subtitle_public_id) await destroyOnCloudinary(video.subtitle_public_id, 'raw');
+  const { rows: updated } = await pool.query(
+    'UPDATE videos SET subtitle_url = NULL, subtitle_public_id = NULL, subtitle_lang = NULL WHERE id = $1 RETURNING *', [req.params.id]);
+  res.json(videoRowToJson(updated[0]));
+});
+
 app.post('/api/videos/:id/thumbnail', requireAdmin, upload.single('thumbnail'), async (req, res) => {
   const file = req.file;
   if (!file) return res.status(400).json({ error: 'Thumbnail зураг олдсонгүй.' });
